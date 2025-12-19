@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE idempotency_keys\n        SET status = 'completed', response = $3, updated_at = now()\n        WHERE business_id = $1 AND key = $2\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Jsonb"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "99122045df7103128fc58e632a986c34c1e0f33e3e0e50eb7d114f836faa7a23"
+}

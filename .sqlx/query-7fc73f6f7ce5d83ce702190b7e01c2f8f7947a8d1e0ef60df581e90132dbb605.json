@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO idempotency_keys (id, business_id, key, request_hash, status)\n        VALUES ($1, $2, $3, $4, 'in_progress')\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fc73f6f7ce5d83ce702190b7e01c2f8f7947a8d1e0ef60df581e90132dbb605"
+}

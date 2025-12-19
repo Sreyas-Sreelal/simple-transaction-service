@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            e.id,\n            e.payload,\n            e.attempt_count,\n            w.url\n        FROM webhook_events e\n        JOIN webhook_endpoints w ON w.id = e.webhook_id\n        WHERE e.status = 'pending'\n          AND e.attempt_count < 5\n        ORDER BY e.created_at\n        LIMIT 10\n        FOR UPDATE SKIP LOCKED\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "payload",
+        "type_info": "Jsonb"
+      },
+      {
+        "ordinal": 2,
+        "name": "attempt_count",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "url",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "6d4e6ddd2a2ba937d695d2926f3df080e7c2a104a380c17a63f9274cabc7ddf3"
+}
