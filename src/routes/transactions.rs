@@ -46,7 +46,32 @@ pub struct ListTransactionsQuery {
 }
 
 #[derive(serde::Serialize)]
-pub struct TransactionResponse {
+struct TransactionApiResponse<T> {
+    status: &'static str,
+    data: Option<T>,
+    message: Option<String>,
+}
+
+impl<T> TransactionApiResponse<T> {
+    fn success(data: T) -> Self {
+        Self {
+            status: "success",
+            data: Some(data),
+            message: None,
+        }
+    }
+
+    fn error(msg: &'static str) -> Self {
+        Self {
+            status: "error",
+            data: None,
+            message: Some(msg.into()),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub struct TransactionDetailResponse {
     pub id: Uuid,
     pub r#type: String,
     pub account_id: Option<Uuid>,
@@ -57,7 +82,7 @@ pub struct TransactionResponse {
     pub created_at: String,
 }
 
-impl From<AccountTransaction> for TransactionResponse {
+impl From<AccountTransaction> for TransactionDetailResponse {
     fn from(t: AccountTransaction) -> Self {
         Self {
             id: t.id,
@@ -72,88 +97,132 @@ impl From<AccountTransaction> for TransactionResponse {
     }
 }
 
-pub async fn credit(
-    State(db): State<PgPool>,
-    Extension(auth): Extension<AuthContext>,
-    IdempotencyKeyHeader(idem_key): IdempotencyKeyHeader,
-    Json(req): Json<CreditRequest>,
-) -> impl IntoResponse {
-    let body = match serde_json::to_string(&req) {
-        Ok(b) => b,
-        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
+macro_rules! transaction_endpoint {
+    ($func_name:ident, $req_type:ty, $service_fn:expr, $path_str:expr, $webhook:expr) => {
+        pub async fn $func_name(
+            State(db): State<PgPool>,
+            Extension(auth): Extension<AuthContext>,
+            IdempotencyKeyHeader(idem_key): IdempotencyKeyHeader,
+            Json(req): Json<$req_type>,
+        ) -> impl IntoResponse {
+            let mut tx = match db.begin().await {
+                Ok(tx) => tx,
+                Err(_) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(TransactionApiResponse::<()>::error(
+                            "Failed to begin transaction",
+                        )),
+                    )
+                        .into_response()
+                }
+            };
+
+            let body = serde_json::to_string(&req).unwrap_or_default();
+            let request_hash = idempotency_key::request_hash("POST", $path_str, &body);
+
+            match idempotency_key::acquire_idempotency_key(
+                &mut tx,
+                auth.business_id,
+                &idem_key,
+                &request_hash,
+            )
+            .await
+            {
+                Ok(IdempotencyOutcome::Replay(resp)) => {
+                    tx.rollback().await.ok();
+                    return Json(TransactionApiResponse::success(resp)).into_response();
+                }
+                Ok(IdempotencyOutcome::InProgress) => {
+                    tx.rollback().await.ok();
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(TransactionApiResponse::<()>::error(
+                            "Request already in progress",
+                        )),
+                    )
+                        .into_response();
+                }
+                Ok(IdempotencyOutcome::Conflict) => {
+                    tx.rollback().await.ok();
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(TransactionApiResponse::<()>::error(
+                            "Idempotency key conflict",
+                        )),
+                    )
+                        .into_response();
+                }
+                Ok(IdempotencyOutcome::Acquired) => {}
+                Err(_) => {
+                    tx.rollback().await.ok();
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(TransactionApiResponse::<()>::error(
+                            "Failed to acquire idempotency key",
+                        )),
+                    )
+                        .into_response();
+                }
+            }
+
+            let txn = match $service_fn(&mut tx, auth.business_id, req).await {
+                Ok(t) => t,
+                Err(_) => {
+                    tx.rollback().await.ok();
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(TransactionApiResponse::<()>::error("Transaction failed")),
+                    )
+                        .into_response();
+                }
+            };
+
+            let response_json = serde_json::to_value(&txn).unwrap();
+            if idempotency_key::complete_idempotency_key(
+                &mut tx,
+                auth.business_id,
+                &idem_key,
+                response_json,
+            )
+            .await
+            .is_err()
+            {
+                tx.rollback().await.ok();
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(TransactionApiResponse::<()>::error(
+                        "Failed to complete idempotency key",
+                    )),
+                )
+                    .into_response();
+            }
+
+            if tx.commit().await.is_err() {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(TransactionApiResponse::<()>::error(
+                        "Failed to commit transaction",
+                    )),
+                )
+                    .into_response();
+            }
+
+            $webhook(&db, auth.business_id, &txn).await;
+
+            (
+                StatusCode::CREATED,
+                Json(TransactionApiResponse::success(txn)),
+            )
+                .into_response()
+        }
     };
+}
 
-    let request_hash = idempotency_key::request_hash("POST", "/transactions/credit", &body);
-    let mut tx = match db.begin().await {
-        Ok(tx) => tx,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-
-    match idempotency_key::acquire_idempotency_key(
-        &mut tx,
-        auth.business_id,
-        &idem_key,
-        &request_hash,
-    )
-    .await
-    {
-        Ok(IdempotencyOutcome::Replay(resp)) => {
-            tx.rollback().await.ok();
-            return Json(resp).into_response();
-        }
-        Ok(IdempotencyOutcome::InProgress) => {
-            tx.rollback().await.ok();
-            return StatusCode::CONFLICT.into_response();
-        }
-        Ok(IdempotencyOutcome::Conflict) => {
-            tx.rollback().await.ok();
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-        Ok(IdempotencyOutcome::Acquired) => {}
-        Err(_) => {
-            tx.rollback().await.ok();
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    }
-
-    let txn = match crate::services::transactions::credit(
-        &mut tx,
-        auth.business_id,
-        req.account_id,
-        req.amount,
-        req.reference,
-    )
-    .await
-    {
-        Ok(t) => t,
-        Err(_) => {
-            tx.rollback().await.ok();
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-    };
-
-    let response_json = serde_json::to_value(&txn).unwrap();
-
-    if idempotency_key::complete_idempotency_key(
-        &mut tx,
-        auth.business_id,
-        &idem_key,
-        response_json,
-    )
-    .await
-    .is_err()
-    {
-        tx.rollback().await.ok();
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-
-    if tx.commit().await.is_err() {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-
+async fn credit_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
     enqueue_webhook_events(
-        &db,
-        auth.business_id,
+        db,
+        business_id,
         txn.id,
         serde_json::json!({
             "event": "transaction.created",
@@ -165,206 +234,79 @@ pub async fn credit(
     )
     .await
     .ok();
-
-    (StatusCode::CREATED, Json(txn)).into_response()
 }
 
-pub async fn debit(
-    State(db): State<PgPool>,
-    Extension(auth): Extension<AuthContext>,
-    IdempotencyKeyHeader(idem_key): IdempotencyKeyHeader,
-    Json(req): Json<DebitRequest>,
-) -> impl IntoResponse {
-    let body = match serde_json::to_string(&req) {
-        Ok(b) => b,
-        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
-    };
-
-    let request_hash = idempotency_key::request_hash("POST", "/transactions/debit", &body);
-    let mut tx = match db.begin().await {
-        Ok(tx) => tx,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-
-    match idempotency_key::acquire_idempotency_key(
-        &mut tx,
-        auth.business_id,
-        &idem_key,
-        &request_hash,
-    )
-    .await
-    {
-        Ok(IdempotencyOutcome::Replay(resp)) => {
-            tx.rollback().await.ok();
-            return Json(resp).into_response();
-        }
-        Ok(IdempotencyOutcome::InProgress) => {
-            tx.rollback().await.ok();
-            return StatusCode::CONFLICT.into_response();
-        }
-        Ok(IdempotencyOutcome::Conflict) => {
-            tx.rollback().await.ok();
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-        Ok(IdempotencyOutcome::Acquired) => {}
-        Err(_) => {
-            tx.rollback().await.ok();
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    }
-
-    let txn = match crate::services::transactions::debit(
-        &mut tx,
-        auth.business_id,
-        req.account_id,
-        req.amount,
-        req.reference,
-    )
-    .await
-    {
-        Ok(t) => t,
-        Err(_) => {
-            tx.rollback().await.ok();
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-    };
-
-    let response_json = serde_json::to_value(&txn).unwrap();
-
-    if idempotency_key::complete_idempotency_key(
-        &mut tx,
-        auth.business_id,
-        &idem_key,
-        response_json,
-    )
-    .await
-    .is_err()
-    {
-        tx.rollback().await.ok();
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-
-    if tx.commit().await.is_err() {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-
-    enqueue_webhook_events(
-        &db,
-        auth.business_id,
-        txn.id,
-        serde_json::json!({
-            "event": "transaction.created",
-            "transaction_id": txn.id,
-            "type": txn.r#type,
-            "amount": txn.amount,
-            "account_id": txn.account_id,
-        }),
-    )
-    .await
-    .ok();
-    (StatusCode::CREATED, Json(txn)).into_response()
-}
-
-pub async fn transfer(
-    State(db): State<PgPool>,
-    Extension(auth): Extension<AuthContext>,
-    IdempotencyKeyHeader(idem_key): IdempotencyKeyHeader,
-    Json(req): Json<TransferRequest>,
-) -> impl IntoResponse {
-    let body = match serde_json::to_string(&req) {
-        Ok(b) => b,
-        Err(_) => return StatusCode::BAD_REQUEST.into_response(),
-    };
-
-    let request_hash = idempotency_key::request_hash("POST", "/transactions/transfer", &body);
-
-    let mut tx = match db.begin().await {
-        Ok(tx) => tx,
-        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    };
-
-    match idempotency_key::acquire_idempotency_key(
-        &mut tx,
-        auth.business_id,
-        &idem_key,
-        &request_hash,
-    )
-    .await
-    {
-        Ok(IdempotencyOutcome::Replay(resp)) => {
-            tx.rollback().await.ok();
-            return Json(resp).into_response();
-        }
-        Ok(IdempotencyOutcome::InProgress) => {
-            tx.rollback().await.ok();
-            return StatusCode::CONFLICT.into_response();
-        }
-        Ok(IdempotencyOutcome::Conflict) => {
-            tx.rollback().await.ok();
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-        Ok(IdempotencyOutcome::Acquired) => {}
-        Err(_) => {
-            tx.rollback().await.ok();
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-    }
-
-    let txn = match crate::services::transactions::transfer(
-        &mut tx,
-        auth.business_id,
-        req.from_account_id,
-        req.to_account_id,
-        req.amount,
-        req.reference,
-    )
-    .await
-    {
-        Ok(t) => t,
-        Err(_) => {
-            tx.rollback().await.ok();
-            return StatusCode::BAD_REQUEST.into_response();
-        }
-    };
-
-    let response_json = serde_json::to_value(&txn).unwrap();
-
-    if idempotency_key::complete_idempotency_key(
-        &mut tx,
-        auth.business_id,
-        &idem_key,
-        response_json,
-    )
-    .await
-    .is_err()
-    {
-        tx.rollback().await.ok();
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-
-    if tx.commit().await.is_err() {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
-
-    let webhook_msg = format!(
-        "Transfered amount {} from {} to {}",
+async fn transfer_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
+    let msg = format!(
+        "Transferred {} from {} to {}",
         txn.amount,
         txn.from_account_id.unwrap(),
         txn.to_account_id.unwrap()
     );
+
     enqueue_webhook_events(
-        &db,
-        auth.business_id,
+        db,
+        business_id,
         txn.id,
         serde_json::json!({
-            "content": webhook_msg,
+            "content": msg,
             "username": "Simple Transaction",
             "avatar_url": "https://www.cnet.com/a/img/resize/66624bc59682b3a133c2ee2e63e6962adbcd706b/hub/2023/01/31/c89d3764-9592-4c80-9f01-b4894a2a4716/dodo1.jpg?auto=webp&width=1200"
         }),
     ).await.ok();
-
-    (StatusCode::CREATED, Json(txn)).into_response()
 }
+
+transaction_endpoint!(
+    credit,
+    CreditRequest,
+    |tx, business_id, req: CreditRequest| async move {
+        crate::services::transactions::credit(
+            tx,
+            business_id,
+            req.account_id,
+            req.amount,
+            req.reference.clone(),
+        )
+        .await
+    },
+    "/transactions/credit",
+    credit_webhook
+);
+
+transaction_endpoint!(
+    debit,
+    DebitRequest,
+    |tx, business_id, req: DebitRequest| async move {
+        crate::services::transactions::debit(
+            tx,
+            business_id,
+            req.account_id,
+            req.amount,
+            req.reference,
+        )
+        .await
+    },
+    "/transactions/debit",
+    credit_webhook
+);
+
+transaction_endpoint!(
+    transfer,
+    TransferRequest,
+    |tx, business_id, req: TransferRequest| async move {
+        crate::services::transactions::transfer(
+            tx,
+            business_id,
+            req.from_account_id,
+            req.to_account_id,
+            req.amount,
+            req.reference,
+        )
+        .await
+    },
+    "/transactions/transfer",
+    transfer_webhook
+);
 
 pub async fn list(
     State(db): State<PgPool>,
@@ -376,7 +318,7 @@ pub async fn list(
 
     match list_transactions(&db, auth.business_id, limit, offset).await {
         Ok(txns) => {
-            let resp: Vec<TransactionResponse> = txns.into_iter().map(Into::into).collect();
+            let resp: Vec<TransactionDetailResponse> = txns.into_iter().map(Into::into).collect();
             Json(resp).into_response()
         }
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
