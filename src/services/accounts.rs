@@ -31,3 +31,25 @@ pub async fn get_account(
     ).fetch_one(&db).await?;
     Ok(account)
 }
+
+pub async fn list_accounts(
+    pool: &PgPool,
+    business_id: Uuid,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<Account>, sqlx::Error> {
+    sqlx::query_as!(
+        Account,
+        r#"
+        SELECT id, business_id, name, balance, created_at FROM Accounts
+        WHERE business_id = $1
+        ORDER BY created_at DESC
+        LIMIT $2 OFFSET $3
+        "#,
+        business_id,
+        limit,
+        offset
+    )
+    .fetch_all(pool)
+    .await
+}

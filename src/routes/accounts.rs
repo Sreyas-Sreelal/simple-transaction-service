@@ -1,13 +1,14 @@
 use crate::{
     auth::AuthContext,
     models::accounts::Account,
-    services::accounts::{create_account, get_account},
+    services,
 };
 use axum::{
     Extension, Json,
     extract::{Query, State},
-    http,
+    http, response::IntoResponse,
 };
+use reqwest::StatusCode;
 use sqlx::PgPool;
 use time::format_description;
 use uuid::Uuid;
@@ -24,6 +25,12 @@ pub struct AccountCreateResponse {
 #[derive(serde::Deserialize)]
 pub struct AccountCreateRequest {
     name: String,
+}
+
+#[derive(serde::Deserialize)]
+pub struct ListAccountsQuery {
+    offset: Option<i64>,
+    limit: Option<i64>
 }
 
 impl From<Account> for AccountCreateResponse {
@@ -51,7 +58,7 @@ pub async fn create(
     State(db): State<PgPool>,
     Json(request): Json<AccountCreateRequest>,
 ) -> Result<Json<AccountCreateResponse>, http::StatusCode> {
-    let account = create_account(db, &request.name, auth.business_id)
+    let account = services::accounts::create_account(db, &request.name, auth.business_id)
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(account.into()))
@@ -62,8 +69,25 @@ pub async fn get(
     State(db): State<PgPool>,
     Query(request): Query<AccountQuery>,
 ) -> Result<Json<AccountCreateResponse>, http::StatusCode> {
-    let account = get_account(db, auth.business_id, request.account_id)
+    let account = services::accounts::get_account(db, auth.business_id, request.account_id)
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(account.into()))
+}
+
+pub async fn list(
+    State(db): State<PgPool>,
+    Extension(auth): Extension<AuthContext>,
+    Query(q): Query<ListAccountsQuery>,
+) -> impl IntoResponse {
+    let limit = q.limit.unwrap_or(20).clamp(1, 100);
+    let offset = q.offset.unwrap_or(0).max(0);
+
+    match services::accounts::list_accounts(&db, auth.business_id, limit, offset).await {
+        Ok(txns) => {
+            let resp: Vec<AccountCreateResponse> = txns.into_iter().map(Into::into).collect();
+            Json(resp).into_response()
+        }
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }

@@ -13,6 +13,7 @@ pub fn router(db: PgPool) -> Router {
         .route("/business/get", get(routes::business::get))
         .route("/business/account", post(routes::accounts::create))
         .route("/business/account", get(routes::accounts::get))
+        .route("/business/account/list", get(routes::accounts::list))
         .route("/transactions/credit", post(routes::transactions::credit))
         .route("/transactions/debit", post(routes::transactions::debit))
         .route(
