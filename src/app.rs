@@ -1,3 +1,4 @@
+use std::time::Duration;
 use axum::{
     Router, middleware,
     routing::{delete, get, post},
@@ -6,7 +7,7 @@ use sqlx::PgPool;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
-use crate::{middleware::require_api_key::require_api_key, models};
+use crate::{middleware::{rate_limit::{RateLimiter, rate_limit}, require_api_key::require_api_key}, models};
 use crate::routes;
 
 #[derive(OpenApi)]
@@ -52,6 +53,8 @@ pub struct ApiDoc;
 
 
 pub fn router(db: PgPool) -> Router {
+    let rate_limiter = RateLimiter::new(60, Duration::from_secs(60));
+
     let protected_routes = Router::new()
         .route("/protected", get(routes::health::check))
         .route("/business/get", get(routes::business::get))
@@ -68,6 +71,7 @@ pub fn router(db: PgPool) -> Router {
         .route("/webhooks", post(routes::webhooks::create))
         .route("/webhooks", get(routes::webhooks::list))
         .route("/webhooks/{id}", delete(routes::webhooks::delete))
+        .layer(middleware::from_fn_with_state(rate_limiter.clone(),rate_limit))
         .layer(middleware::from_fn_with_state(db.clone(), require_api_key))
         .with_state(db.clone());
 
