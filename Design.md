@@ -565,7 +565,6 @@ Rate limiting is applied per API key to prevent abuse and accidental overload.
 
 * Implemented using an in-memory token-bucket style limiter.
 * Each business ID has an associated bucket tracking request count and window reset.
-* Limit and window are configurable at runtime.
 * Requests exceeding the allowed rate return `429 TOO_MANY_REQUESTS`.
 * Implemented at the middleware layer, ensuring centralized enforcement before handler execution.
 * This design is simple and efficient for single-instance deployments; in multi-instance or distributed setups, a centralized store (Redis, etc.) is recommended for consistency.
