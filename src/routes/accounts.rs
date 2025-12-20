@@ -13,7 +13,7 @@ use sqlx::PgPool;
 use time::format_description;
 use uuid::Uuid;
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct AccountCreateResponse {
     id: Uuid,
     name: String,
@@ -22,15 +22,15 @@ pub struct AccountCreateResponse {
     balance: i64,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, utoipa::ToSchema)]
 pub struct AccountCreateRequest {
     name: String,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, utoipa::ToSchema)]
 pub struct ListAccountsQuery {
     offset: Option<i64>,
-    limit: Option<i64>
+    limit: Option<i64>,
 }
 
 impl From<Account> for AccountCreateResponse {
@@ -48,11 +48,20 @@ impl From<Account> for AccountCreateResponse {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, utoipa::ToSchema)]
 pub struct AccountQuery {
     account_id: Uuid,
 }
 
+#[utoipa::path(
+    post,
+    path = "/business/account",
+    request_body = AccountCreateRequest,
+    responses(
+        (status = 200, description = "Account created", body = AccountCreateResponse),
+        (status = 500, description = "Internal Server Error")
+    )
+)]
 pub async fn create(
     Extension(auth): Extension<AuthContext>,
     State(db): State<PgPool>,
@@ -64,6 +73,17 @@ pub async fn create(
     Ok(Json(account.into()))
 }
 
+#[utoipa::path(
+    get,
+    path = "/business/account",
+    params(
+        ("account_id" = Uuid, Query, description = "Account ID")
+    ),
+    responses(
+        (status = 200, description = "Account details", body = AccountCreateResponse),
+        (status = 500, description = "Internal Server Error")
+    )
+)]
 pub async fn get(
     Extension(auth): Extension<AuthContext>,
     State(db): State<PgPool>,
@@ -75,6 +95,18 @@ pub async fn get(
     Ok(Json(account.into()))
 }
 
+#[utoipa::path(
+    get,
+    path = "/business/account/list",
+    params(
+        ("limit" = Option<i64>, Query, description = "Limit"),
+        ("offset" = Option<i64>, Query, description = "Offset")
+    ),
+    responses(
+        (status = 200, description = "List accounts", body = [AccountCreateResponse]),
+        (status = 500, description = "Internal Server Error")
+    )
+)]
 pub async fn list(
     State(db): State<PgPool>,
     Extension(auth): Extension<AuthContext>,

@@ -11,7 +11,7 @@ pub struct WebhookEndpoint {
     pub created_at: OffsetDateTime,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct CreateWebhookRequest {
     pub url: String,
 }

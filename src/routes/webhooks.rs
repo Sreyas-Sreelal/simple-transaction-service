@@ -9,6 +9,15 @@ use axum::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
+#[utoipa::path(
+    post,
+    path = "/webhooks",
+    request_body = CreateWebhookRequest,
+    responses(
+        (status = 201, description = "Webhook created successfully", body = CreateWebhookRequest),
+        (status = 500, description = "Internal server error")
+    )
+)]
 pub async fn create(
     State(db): State<PgPool>,
     Extension(auth): Extension<AuthContext>,
@@ -20,6 +29,14 @@ pub async fn create(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/webhooks",
+    responses(
+        (status = 200, description = "List webhooks", body = [CreateWebhookRequest]),
+        (status = 500, description = "Internal server error")
+    )
+)]
 pub async fn list(
     State(db): State<PgPool>,
     Extension(auth): Extension<AuthContext>,
@@ -30,6 +47,17 @@ pub async fn list(
     }
 }
 
+#[utoipa::path(
+    delete,
+    path = "/webhooks/{id}",
+    params(
+        ("id" = Uuid, Path, description = "Webhook ID")
+    ),
+    responses(
+        (status = 204, description = "Webhook deleted successfully"),
+        (status = 500, description = "Internal server error")
+    )
+)]
 pub async fn delete(
     State(db): State<PgPool>,
     Extension(auth): Extension<AuthContext>,

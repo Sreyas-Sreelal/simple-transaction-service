@@ -17,21 +17,21 @@ use crate::{
     webhook_worker::enqueue_webhook_events,
 };
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
 pub struct CreditRequest {
     pub account_id: Uuid,
     pub amount: i64,
     pub reference: Option<String>,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
 pub struct DebitRequest {
     pub account_id: Uuid,
     pub amount: i64,
     pub reference: Option<String>,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
 pub struct TransferRequest {
     pub from_account_id: Uuid,
     pub to_account_id: Uuid,
@@ -39,13 +39,13 @@ pub struct TransferRequest {
     pub reference: Option<String>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, utoipa::ToSchema)]
 pub struct ListTransactionsQuery {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 struct TransactionApiResponse<T> {
     status: &'static str,
     data: Option<T>,
@@ -70,7 +70,7 @@ impl<T> TransactionApiResponse<T> {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 pub struct TransactionDetailResponse {
     pub id: Uuid,
     pub r#type: String,
@@ -99,6 +99,16 @@ impl From<AccountTransaction> for TransactionDetailResponse {
 
 macro_rules! transaction_endpoint {
     ($func_name:ident, $req_type:ty, $service_fn:expr, $path_str:expr, $webhook:expr) => {
+        #[utoipa::path(
+            post,
+            path = $path_str,
+            request_body = $req_type,
+            responses(
+                (status = 201, description = "Transaction successful", body = TransactionDetailResponse),
+                (status = 400, description = "Bad request"),
+                (status = 500, description = "Internal server error")
+            )
+        )]
         pub async fn $func_name(
             State(db): State<PgPool>,
             Extension(auth): Extension<AuthContext>,
@@ -220,7 +230,9 @@ macro_rules! transaction_endpoint {
 }
 
 async fn credit_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
-    if let Ok(account) = services::accounts::get_account(db, business_id, txn.account_id.unwrap()).await {
+    if let Ok(account) =
+        services::accounts::get_account(db, business_id, txn.account_id.unwrap()).await
+    {
         let msg = format!(
             "Credited `{}` to account **{}({})**",
             txn.amount,
@@ -244,7 +256,9 @@ async fn credit_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction
 }
 
 async fn debit_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
-    if let Ok(account) = services::accounts::get_account(db, business_id, txn.account_id.unwrap()).await {
+    if let Ok(account) =
+        services::accounts::get_account(db, business_id, txn.account_id.unwrap()).await
+    {
         let msg = format!(
             "Debited `{}` from account **{}({})**",
             txn.amount,
@@ -268,7 +282,10 @@ async fn debit_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction)
 }
 
 async fn transfer_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
-    if let (Ok(from_account),Ok(to_account)) = (services::accounts::get_account(db, business_id, txn.from_account_id.unwrap()).await,services::accounts::get_account(db, business_id, txn.to_account_id.unwrap()).await) {
+    if let (Ok(from_account), Ok(to_account)) = (
+        services::accounts::get_account(db, business_id, txn.from_account_id.unwrap()).await,
+        services::accounts::get_account(db, business_id, txn.to_account_id.unwrap()).await,
+    ) {
         let msg = format!(
             "Transferred `{}` from **{}({})** to **{}({})**",
             txn.amount,
@@ -339,6 +356,18 @@ transaction_endpoint!(
     transfer_webhook
 );
 
+#[utoipa::path(
+    get,
+    path = "/transactions/list",
+    params(
+        ("limit" = Option<i64>, Query),
+        ("offset" = Option<i64>, Query)
+    ),
+    responses(
+        (status = 200, body = [TransactionDetailResponse]),
+        (status = 500)
+    )
+)]
 pub async fn list(
     State(db): State<PgPool>,
     Extension(auth): Extension<AuthContext>,

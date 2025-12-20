@@ -2,6 +2,7 @@ use axum::{Extension, Json, extract::State};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
+use utoipa::ToSchema;
 
 use crate::{
     auth::AuthContext,
@@ -9,17 +10,26 @@ use crate::{
     services::business::{create_business, insert_api_key},
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct CreateRequest {
     name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct CreateResponse {
     business_id: Uuid,
     api_key: String,
 }
 
+#[utoipa::path(
+    post,
+    path = "/create_business",
+    request_body = CreateRequest,
+    responses(
+        (status = 200, description = "Business created", body = CreateResponse),
+        (status = 500, description = "Internal Server Error")
+    )
+)]
 pub async fn create(
     State(db): State<PgPool>,
     Json(request): Json<CreateRequest>,
@@ -38,6 +48,13 @@ pub async fn create(
     }))
 }
 
+#[utoipa::path(
+    get,
+    path = "/business/get",
+    responses(
+        (status = 200, description = "Get business id", body = String)
+    )
+)]
 pub async fn get(Extension(auth): Extension<AuthContext>) -> String {
     auth.business_id.to_string()
 }
