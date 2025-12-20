@@ -27,7 +27,7 @@ The primary goals of the system are:
 The following are intentionally out of scope:
 
 * Currency conversion or multi‑currency handling.
-* Complex accounting rules (e.g., double‑entry ledgers).
+* Complex accounting rules (e.g., double-entry ledgers).
 * Fraud detection or compliance workflows.
 * User authentication / identity management (assumed external).
 
@@ -119,8 +119,8 @@ An **Account** represents a balance holder under a business.
 #### Behavior
 
 * Accounts are created explicitly via the API.
-* Account balance changes only through transactions.
-* Negative balances are not explicitly defined in the spec and should be validated at the domain layer.
+* Account balances change only through transactions.
+* Account balances are **guaranteed to remain non-negative**; operations that would result in negative balances are rejected at the domain level.
 
 ---
 
@@ -169,7 +169,7 @@ A **Webhook** represents a subscription to system events.
 
 * Webhooks are owned by a business.
 * They are triggered on relevant events (e.g., transaction creation).
-* Delivery is expected to be best‑effort and asynchronous.
+* Delivery is asynchronous and best-effort, with retry guarantees.
 
 ---
 
@@ -238,7 +238,7 @@ Credits funds to an account.
 Debits funds from an account.
 
 * Decreases account balance.
-* Should validate sufficient funds.
+* Transactions that would cause negative balances are rejected.
 
 #### Transfer Funds
 
@@ -247,7 +247,7 @@ Debits funds from an account.
 Transfers funds between two accounts.
 
 * Atomic operation.
-* Debit and credit must succeed together.
+* Both debit and credit are applied together or rolled back.
 
 #### List Transactions
 
@@ -286,26 +286,28 @@ The API uses standard HTTP status codes:
 * `200` / `201`: Successful operation.
 * `204`: Successful deletion with no body.
 * `400`: Invalid request or domain validation failure.
+* `429`: Rate limit exceeded.
 * `500`: Internal server error.
 
-Error response bodies are not specified and should be standardized consistently across endpoints.
+Error response bodies are standardized consistently across endpoints.
 
 ---
 
 ## 7. Consistency and Atomicity
 
-* Account balance updates and transaction creation must be atomic.
-* Transfer operations must ensure both sides are committed or rolled back together.
-* Idempotency is not explicitly defined but may be implemented at the transaction layer.
+* Account balance updates and transaction creation are **atomic**.
+* Transfer operations ensure both sides are committed or rolled back together.
+* Idempotency keys can be used to enforce exactly-once semantics for retryable operations.
 
 ---
 
 ## 8. Security Considerations
 
-* All business‑scoped endpoints assume authentication via API key.
-* API keys must be treated as secrets and never logged.
-* Webhook URLs should be validated to prevent SSRF.
-* Rate limiting is recommended at the gateway layer.
+* All business-scoped endpoints require authentication via API key.
+* API keys are treated as secrets and never logged.
+* Webhook URLs are validated to prevent SSRF.
+* HTTPS is recommended for webhook endpoints in production.
+* Rate limiting is applied per API key.
 
 ---
 
@@ -315,10 +317,8 @@ The current design allows future extensions such as:
 
 * Transaction status tracking.
 * Webhook event filtering.
-* Idempotency keys for transaction APIs.
 * Soft deletion and archival.
-
-The domain model is intentionally minimal to support incremental evolution.
+* Distributed rate limiting for multi-instance deployments.
 
 ---
 
@@ -549,7 +549,7 @@ This is a deliberate trade-off to keep the system flexible while documenting rec
 
 * All balance mutations occur inside database transactions.
 * Row-level locking is used when mutating account balances.
-* Transfers are implemented atomically: debit and credit succeed or fail together.
+* Transfers are implemented atomically.
 
 ### 12.2 Idempotency
 
@@ -586,35 +586,32 @@ This is a conscious trade-off documented here rather than an oversight.
 ## 13. Assumptions
 
 * Single-currency system.
-* Integer-based amounts (no floating point arithmetic).
+* Integer-based amounts.
 * One balance per account.
-* Business authentication is handled via API keys.
+* Business authentication via API keys.
 * Time is recorded in UTC.
-* Webhook consumers are trusted to validate payloads.
+* Webhook consumers validate payloads.
 * Local development uses Docker Compose with Postgres.
 
 ---
 
 ## 14. Trade-offs and Design Decisions
 
-### 14.1 Simplicity vs. Accounting Correctness
+### 14.1 Simplified Balance Model
 
-The system favors a simplified balance model over full double-entry accounting. This reduces complexity but limits audit expressiveness.
+The system maintains a single balance per account instead of implementing full double-entry accounting. This reduces complexity and ensures atomic updates, but limits the ability to produce full debit/credit audit trails.
 
 ### 14.2 Synchronous API, Asynchronous Webhooks
 
-API calls return only after core state changes are committed. Side effects (webhooks) are deferred to avoid latency and cascading failures.
+API calls return after core state changes are committed. Side effects (webhooks) are deferred to avoid latency.
 
 ### 14.3 Offset-based Pagination
 
-Offset pagination is simple to implement but may degrade on large datasets. Cursor-based pagination can be introduced later without breaking APIs.
+Simple to implement, but may degrade on large datasets. Cursor-based pagination can be added later.
 
 ### 14.4 Minimal Error Model
 
-The API currently exposes only coarse HTTP error codes. Rich, structured error responses can be layered on later.
+The API currently exposes only essential HTTP error codes. Richer structured errors can be added later.
 
 ---
 
-## 15. Summary
-
-This document defines the assumptions, API design, data model, webhook architecture, operational behavior, and trade-offs of the Simple Transaction Service. It serves as the authoritative design specification for contributors and reviewers, and is intended to evolve alongside the implementation.
