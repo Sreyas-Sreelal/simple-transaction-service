@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO accounts(id,business_id,name) VALUES($1,$2,$3) RETURNING id, business_id, name, balance, created_at",
+  "query": "\n        SELECT id, business_id, name, balance, created_at\n        FROM accounts\n        WHERE id = $1 AND business_id = $2\n        ",
   "describe": {
     "columns": [
       {
@@ -32,8 +32,7 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text"
+        "Uuid"
       ]
     },
     "nullable": [
@@ -44,5 +43,5 @@
       false
     ]
   },
-  "hash": "41ea7c017b0fcccebd81d12933ffc7d447b348a1b5d8b668cd8bae025e60e0a4"
+  "hash": "aba46a6eb9d21369a1894eaaba1ddd892d7e3829b6b8df52782402d63ff3980d"
 }
