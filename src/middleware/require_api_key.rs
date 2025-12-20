@@ -27,7 +27,7 @@ pub async fn require_api_key(
         None => return StatusCode::UNAUTHORIZED.into_response(),
     };
 
-    let prefix = &key[..8.min(key.len())];
+    let prefix = &key[..16.min(key.len())];
 
     let candidates = match api_key::find_by_prefix(&db, prefix).await {
         Ok(c) => c,

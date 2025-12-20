@@ -12,7 +12,7 @@ pub fn generate_api_key() -> (String, String) {
 
     let random = URL_SAFE_NO_PAD.encode(bytes);
     let key = format!("sk_live_{}", random);
-    let prefix = key[..8].to_string();
+    let prefix = key[..16].to_string();
 
     (key, prefix)
 }
