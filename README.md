@@ -16,6 +16,8 @@ This repository is structured as a system-design exercise with an emphasis on co
 * PostgreSQL-backed persistence
 * OpenAPI documentation (Swagger UI)
 * One-command local setup using Docker Compose
+* Per-business API rate limiting via middleware
+
 
 ---
 
@@ -216,6 +218,6 @@ For detailed design decisions, assumptions, trade-offs, and schema documentation
 
 * OpenTelemetry integration (traces, metrics)
 * Webhook request signing (HMAC)
-* Per-endpoint rate limits
+* Distributed rate limiting for multi-instance deployments
 
 ---
