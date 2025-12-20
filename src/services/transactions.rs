@@ -4,6 +4,32 @@ use uuid::Uuid;
 use crate::models::accounts::Account;
 use crate::models::transactions::AccountTransaction;
 
+pub enum TransactionError {
+    InsufficientFunds,
+    InvalidAccount,
+    InvalidAmount,
+    FailedTransactionEntry,
+}
+
+impl std::fmt::Display for TransactionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TransactionError::InsufficientFunds => {
+                write!(f,"Account doesn't have sufficient funds!")
+            },
+            TransactionError::InvalidAccount => {
+                write!(f,"Invalid account id is used for transaction")
+            },
+            TransactionError::InvalidAmount => {
+                write!(f,"Invalid amount is used for transaction!")
+            },
+            TransactionError::FailedTransactionEntry => {
+                write!(f,"Failed to process transaction!")
+            }
+        }
+    }
+}
+
 async fn lock_account(
     tx: &mut Transaction<'_, Postgres>,
     business_id: Uuid,
@@ -77,11 +103,19 @@ pub async fn credit(
     account_id: Uuid,
     amount: i64,
     reference: Option<String>,
-) -> Result<AccountTransaction, sqlx::Error> {
-    let mut acc = lock_account(tx, business_id, account_id).await?;
+) -> Result<AccountTransaction, TransactionError> {
+    if amount <= 0 {
+        return Err(TransactionError::InvalidAmount);
+    }
+
+    let mut acc = lock_account(tx, business_id, account_id)
+        .await
+        .map_err(|_| TransactionError::InvalidAccount)?;
 
     acc.balance += amount;
-    update_balance(tx, acc.id, acc.balance).await?;
+    update_balance(tx, acc.id, acc.balance)
+        .await
+        .map_err(|_| TransactionError::FailedTransactionEntry)?;
 
     let transaction = insert_transaction(
         tx,
@@ -94,7 +128,8 @@ pub async fn credit(
         amount,
         reference,
     )
-    .await?;
+    .await
+    .map_err(|_| TransactionError::FailedTransactionEntry)?;
 
     Ok(transaction)
 }
@@ -105,15 +140,19 @@ pub async fn debit(
     account_id: Uuid,
     amount: i64,
     reference: Option<String>,
-) -> Result<AccountTransaction, sqlx::Error> {
-    let mut acc = lock_account(tx, business_id, account_id).await?;
+) -> Result<AccountTransaction, TransactionError> {
+    let mut acc = lock_account(tx, business_id, account_id)
+        .await
+        .map_err(|_| TransactionError::InvalidAccount)?;
 
     if acc.balance < amount {
-        return Err(sqlx::Error::Protocol("insufficient funds".into()));
+        return Err(TransactionError::InsufficientFunds);
     }
 
     acc.balance -= amount;
-    update_balance(tx, acc.id, acc.balance).await?;
+    update_balance(tx, acc.id, acc.balance)
+        .await
+        .map_err(|_| TransactionError::FailedTransactionEntry)?;
 
     let transaction = insert_transaction(
         tx,
@@ -126,7 +165,8 @@ pub async fn debit(
         amount,
         reference,
     )
-    .await?;
+    .await
+    .map_err(|_| TransactionError::FailedTransactionEntry)?;
 
     Ok(transaction)
 }
@@ -138,23 +178,30 @@ pub async fn transfer(
     to: Uuid,
     amount: i64,
     reference: Option<String>,
-) -> Result<AccountTransaction, sqlx::Error> {
-    let (a, b) = if from < to { (from, to) } else { (to, from) };
-    lock_account(tx, business_id, a).await?;
-    lock_account(tx, business_id, b).await?;
-
-    let mut from_acc = lock_account(tx, business_id, from).await?;
-    let mut to_acc = lock_account(tx, business_id, to).await?;
+) -> Result<AccountTransaction, TransactionError> {
+    if amount <= 0 {
+        return Err(TransactionError::InvalidAmount);
+    }
+    let mut from_acc = lock_account(tx, business_id, from)
+        .await
+        .map_err(|_| TransactionError::InvalidAccount)?;
+    let mut to_acc = lock_account(tx, business_id, to)
+        .await
+        .map_err(|_| TransactionError::InvalidAccount)?;
 
     if from_acc.balance < amount {
-        return Err(sqlx::Error::Protocol("insufficient funds".into()));
+        return Err(TransactionError::InsufficientFunds);
     }
 
     from_acc.balance -= amount;
     to_acc.balance += amount;
 
-    update_balance(tx, from, from_acc.balance).await?;
-    update_balance(tx, to, to_acc.balance).await?;
+    update_balance(tx, from, from_acc.balance)
+        .await
+        .map_err(|_| TransactionError::FailedTransactionEntry)?;
+    update_balance(tx, to, to_acc.balance)
+        .await
+        .map_err(|_| TransactionError::FailedTransactionEntry)?;
 
     let transaction = insert_transaction(
         tx,
@@ -167,7 +214,8 @@ pub async fn transfer(
         amount,
         reference,
     )
-    .await?;
+    .await
+    .map_err(|_| TransactionError::FailedTransactionEntry)?;
 
     Ok(transaction)
 }

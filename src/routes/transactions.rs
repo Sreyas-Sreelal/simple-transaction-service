@@ -13,7 +13,7 @@ use crate::{
         idempotency_key::{self, IdempotencyKeyHeader, IdempotencyOutcome},
     },
     models::transactions::AccountTransaction,
-    services::transactions::list_transactions,
+    services,
     webhook_worker::enqueue_webhook_events,
 };
 
@@ -61,7 +61,7 @@ impl<T> TransactionApiResponse<T> {
         }
     }
 
-    fn error(msg: &'static str) -> Self {
+    fn error(msg: &str) -> Self {
         Self {
             status: "error",
             data: None,
@@ -168,11 +168,11 @@ macro_rules! transaction_endpoint {
 
             let txn = match $service_fn(&mut tx, auth.business_id, req).await {
                 Ok(t) => t,
-                Err(_) => {
+                Err(err) => {
                     tx.rollback().await.ok();
                     return (
                         StatusCode::BAD_REQUEST,
-                        Json(TransactionApiResponse::<()>::error("Transaction failed")),
+                        Json(TransactionApiResponse::<()>::error(&err.to_string())),
                     )
                         .into_response();
                 }
@@ -260,7 +260,7 @@ transaction_endpoint!(
     credit,
     CreditRequest,
     |tx, business_id, req: CreditRequest| async move {
-        crate::services::transactions::credit(
+        services::transactions::credit(
             tx,
             business_id,
             req.account_id,
@@ -277,14 +277,8 @@ transaction_endpoint!(
     debit,
     DebitRequest,
     |tx, business_id, req: DebitRequest| async move {
-        crate::services::transactions::debit(
-            tx,
-            business_id,
-            req.account_id,
-            req.amount,
-            req.reference,
-        )
-        .await
+        services::transactions::debit(tx, business_id, req.account_id, req.amount, req.reference)
+            .await
     },
     "/transactions/debit",
     credit_webhook
@@ -294,7 +288,7 @@ transaction_endpoint!(
     transfer,
     TransferRequest,
     |tx, business_id, req: TransferRequest| async move {
-        crate::services::transactions::transfer(
+        services::transactions::transfer(
             tx,
             business_id,
             req.from_account_id,
@@ -316,7 +310,7 @@ pub async fn list(
     let limit = q.limit.unwrap_or(20).clamp(1, 100);
     let offset = q.offset.unwrap_or(0).max(0);
 
-    match list_transactions(&db, auth.business_id, limit, offset).await {
+    match services::transactions::list_transactions(&db, auth.business_id, limit, offset).await {
         Ok(txns) => {
             let resp: Vec<TransactionDetailResponse> = txns.into_iter().map(Into::into).collect();
             Json(resp).into_response()

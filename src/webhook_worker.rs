@@ -101,20 +101,17 @@ pub async fn webhook_worker(pool: PgPool) {
         }
 
         for event in events {
+            //dbg!("Sending webhook",&event);
             let res = client.post(&event.url).json(&event.payload).send().await;
 
             match res {
                 Ok(r) if r.status().is_success() => {
                     mark_success(&pool, event.id).await.ok();
                 }
-                Err(e) => {
-                    dbg!(e);
+                _ => {
                     mark_failure(&pool, event.id, event.attempt_count)
                         .await
                         .ok();
-                }
-                Ok(something) => {
-                    dbg!(something);
                 }
             }
         }

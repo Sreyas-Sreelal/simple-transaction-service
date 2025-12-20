@@ -16,6 +16,7 @@ pub struct CreateWebhookRequest {
     pub url: String,
 }
 
+#[derive(Debug)]
 pub struct WebhookEvent {
     pub id: Uuid,
     pub payload: Value,
