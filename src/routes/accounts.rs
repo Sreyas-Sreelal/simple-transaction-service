@@ -69,7 +69,7 @@ pub async fn get(
     State(db): State<PgPool>,
     Query(request): Query<AccountQuery>,
 ) -> Result<Json<AccountCreateResponse>, http::StatusCode> {
-    let account = services::accounts::get_account(db, auth.business_id, request.account_id)
+    let account = services::accounts::get_account(&db, auth.business_id, request.account_id)
         .await
         .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(account.into()))
