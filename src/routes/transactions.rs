@@ -166,7 +166,7 @@ macro_rules! transaction_endpoint {
                 }
             }
 
-            let txn = match $service_fn(&mut tx, auth.business_id, req).await {
+            let txn = match ($service_fn)(&mut tx, auth.business_id, req).await {
                 Ok(t) => t,
                 Err(err) => {
                     tx.rollback().await.ok();
@@ -220,40 +220,77 @@ macro_rules! transaction_endpoint {
 }
 
 async fn credit_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
-    enqueue_webhook_events(
-        db,
-        business_id,
-        txn.id,
-        serde_json::json!({
-            "event": "transaction.created",
-            "transaction_id": txn.id,
-            "type": txn.r#type,
-            "amount": txn.amount,
-            "account_id": txn.account_id,
-        }),
-    )
-    .await
-    .ok();
+    if let Ok(account) = services::accounts::get_account(db, business_id, txn.account_id.unwrap()).await {
+        let msg = format!(
+            "Credited `{}` to account **{}({})**",
+            txn.amount,
+            account.name,
+            txn.account_id.unwrap(),
+        );
+
+        enqueue_webhook_events(
+            db,
+            business_id,
+            txn.id,
+            serde_json::json!({
+                "content": msg,
+                "username": "Simple Transaction",
+                "avatar_url": "https://www.cnet.com/a/img/resize/66624bc59682b3a133c2ee2e63e6962adbcd706b/hub/2023/01/31/c89d3764-9592-4c80-9f01-b4894a2a4716/dodo1.jpg?auto=webp&width=1200"
+            }),
+        ).await.ok();
+    } else {
+        dbg!("Failed to prepare webhook payload for credit transaction");
+    }
+}
+
+async fn debit_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
+    if let Ok(account) = services::accounts::get_account(db, business_id, txn.account_id.unwrap()).await {
+        let msg = format!(
+            "Debited `{}` from account **{}({})**",
+            txn.amount,
+            account.name,
+            txn.account_id.unwrap(),
+        );
+
+        enqueue_webhook_events(
+            db,
+            business_id,
+            txn.id,
+            serde_json::json!({
+                "content": msg,
+                "username": "Simple Transaction",
+                "avatar_url": "https://www.cnet.com/a/img/resize/66624bc59682b3a133c2ee2e63e6962adbcd706b/hub/2023/01/31/c89d3764-9592-4c80-9f01-b4894a2a4716/dodo1.jpg?auto=webp&width=1200"
+            }),
+        ).await.ok();
+    } else {
+        dbg!("Failed to prepare webhook payload for debit transaction");
+    }
 }
 
 async fn transfer_webhook(db: &PgPool, business_id: Uuid, txn: &AccountTransaction) {
-    let msg = format!(
-        "Transferred {} from {} to {}",
-        txn.amount,
-        txn.from_account_id.unwrap(),
-        txn.to_account_id.unwrap()
-    );
+    if let (Ok(from_account),Ok(to_account)) = (services::accounts::get_account(db, business_id, txn.from_account_id.unwrap()).await,services::accounts::get_account(db, business_id, txn.to_account_id.unwrap()).await) {
+        let msg = format!(
+            "Transferred `{}` from **{}({})** to **{}({})**",
+            txn.amount,
+            from_account.name,
+            txn.from_account_id.unwrap(),
+            to_account.name,
+            txn.to_account_id.unwrap()
+        );
 
-    enqueue_webhook_events(
-        db,
-        business_id,
-        txn.id,
-        serde_json::json!({
-            "content": msg,
-            "username": "Simple Transaction",
-            "avatar_url": "https://www.cnet.com/a/img/resize/66624bc59682b3a133c2ee2e63e6962adbcd706b/hub/2023/01/31/c89d3764-9592-4c80-9f01-b4894a2a4716/dodo1.jpg?auto=webp&width=1200"
-        }),
-    ).await.ok();
+        enqueue_webhook_events(
+            db,
+            business_id,
+            txn.id,
+            serde_json::json!({
+                "content": msg,
+                "username": "Simple Transaction",
+                "avatar_url": "https://www.cnet.com/a/img/resize/66624bc59682b3a133c2ee2e63e6962adbcd706b/hub/2023/01/31/c89d3764-9592-4c80-9f01-b4894a2a4716/dodo1.jpg?auto=webp&width=1200"
+            }),
+        ).await.ok();
+    } else {
+        dbg!("Failed to prepare webhook payload for transfer transaction");
+    }
 }
 
 transaction_endpoint!(
@@ -281,7 +318,7 @@ transaction_endpoint!(
             .await
     },
     "/transactions/debit",
-    credit_webhook
+    debit_webhook
 );
 
 transaction_endpoint!(
